@@ -1,0 +1,171 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#003B19">
+  <title>GREEN</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <div class="app-shell">
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">G</div>
+        <span>GREEN</span>
+      </div>
+      <button class="icon-btn" id="settingsBtn" aria-label="Settings">⚙</button>
+    </header>
+
+    <main>
+
+      <!-- LOGIN -->
+      <section id="loginPage" class="page active">
+        <div class="login-card">
+          <div class="logo-big">G</div>
+          <h1>Welcome to GREEN</h1>
+          <p class="muted">Your private space.</p>
+
+          <form id="loginForm">
+            <label>Username</label>
+            <input id="username" type="text"
+              placeholder="Enter username" required>
+
+            <label>Password</label>
+            <input id="password" type="password"
+              placeholder="Enter password" required>
+
+            <button class="primary-btn" type="submit">
+              Sign In
+            </button>
+          </form>
+
+          <p id="loginMessage" class="message"></p>
+        </div>
+      </section>
+
+      <!-- CHAT -->
+      <section id="chatPage" class="page">
+        <div class="page-heading">
+          <button class="back-btn" data-back>←</button>
+          <div>
+            <h2>Private Chat</h2>
+            <p class="muted">Nati & Samri</p>
+          </div>
+          <span class="online-dot"></span>
+        </div>
+
+        <div id="messages" class="messages">
+          <div class="date-label">Today</div>
+          <div class="bubble received">
+            Welcome to GREEN!
+          </div>
+          <div class="bubble sent">
+            Hello ❤️
+          </div>
+        </div>
+
+        <form id="messageForm" class="message-form">
+          <input id="messageInput"
+            placeholder="Write a message..."
+            autocomplete="off">
+          <button type="submit">➤</button>
+        </form>
+        <p class="muted small">
+          Preview only — Firebase messaging will be connected next.
+        </p>
+      </section>
+
+      <!-- MEMORIES -->
+      <section id="memoriesPage" class="page">
+        <div class="page-heading">
+          <button class="back-btn" data-back>←</button>
+          <div>
+            <h2>Gift & Memories</h2>
+            <p class="muted">Beautiful little things</p>
+          </div>
+        </div>
+
+        <input id="memorySearch"
+          class="search-input"
+          placeholder="Search flowers, gifts, memories...">
+
+        <div class="category-grid">
+          <button class="category-card" data-category="Flowers">
+            🌷 <span>Flowers</span>
+          </button>
+          <button class="category-card" data-category="Chocolate">
+            🍫 <span>Chocolate</span>
+          </button>
+          <button class="category-card" data-category="Gifts">
+            🎁 <span>Gifts</span>
+          </button>
+          <button class="category-card" data-category="Memories">
+            📸 <span>Memories</span>
+          </button>
+          <button class="category-card" data-category="Quotes">
+            💌 <span>Quotes</span>
+          </button>
+          <button class="category-card" data-category="Teddy Bears">
+            🧸 <span>Teddy Bears</span>
+          </button>
+        </div>
+
+        <div class="memory-content">
+          <h3 id="memoryTitle">Explore</h3>
+          <p id="memoryDescription" class="muted">
+            Choose a category to explore.
+          </p>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="settingsPage" class="page">
+        <div class="page-heading">
+          <button class="back-btn" data-back>←</button>
+          <h2>Settings</h2>
+        </div>
+
+        <div class="settings-card">
+          <h3>Appearance</h3>
+          <p class="muted">Customize your GREEN experience.</p>
+
+          <label class="setting-row">
+            <span>
+              <strong>Neumorphism</strong>
+              <small>Soft shadows and depth</small>
+            </span>
+            <input type="checkbox" id="neuToggle">
+          </label>
+
+          <label class="setting-row">
+            <span>
+              <strong>Claymorphism</strong>
+              <small>Rounded 3D surfaces</small>
+            </span>
+            <input type="checkbox" id="clayToggle">
+          </label>
+
+          <label class="setting-row">
+            <span>
+              <strong>Glassmorphism</strong>
+              <small>Glass blur and transparency</small>
+            </span>
+            <input type="checkbox" id="glassToggle">
+          </label>
+
+          <button id="normalBtn" class="secondary-btn">
+            Reset to Normal Design
+          </button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
