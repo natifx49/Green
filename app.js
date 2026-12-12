@@ -23,7 +23,8 @@ import {
   getDocs,
   doc,
   getDoc,
-  setDoc
+  setDoc,
+  updateDoc
 } from
 "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
@@ -271,7 +272,39 @@ async function sha256Hex(plainText) {
 }
 
 // ========================================
-// 6. VIEWPORT & KEYBOARD HEIGHT SYNC
+// 6. UNIQUE PER-PAIR CHAT ROOM ID
+// ========================================
+
+function getDirectChatId(uidA, uidB) {
+  // Keep legacy nati-samri room only when both are the original nati & samri accounts
+  const pair = [String(uidA || ""), String(uidB || "")].sort();
+  const legacyPair = [accounts.nati.uid, accounts.samri.uid].sort();
+  if (pair[0] === legacyPair[0] && pair[1] === legacyPair[1]) {
+    return "nati-samri";
+  }
+  return `dm_${pair[0]}_${pair[1]}`;
+}
+
+function getPeerDisplayName(senderUid) {
+  if (!senderUid) return "User";
+  if (activeUser && senderUid === activeUser.uid) return "You";
+
+  const fromProfile = currentProfiles.find((p) => p.uid === senderUid);
+  if (fromProfile && fromProfile.nickname) return fromProfile.nickname;
+
+  const fromManaged = managedUsersCache.find((u) => u.uid === senderUid);
+  if (fromManaged && (fromManaged.nickname || fromManaged.username)) {
+    return fromManaged.nickname || fromManaged.username;
+  }
+
+  const baseEntry = Object.entries(accounts).find(([, acc]) => acc.uid === senderUid);
+  if (baseEntry) return baseEntry[1].nickname;
+
+  return "User";
+}
+
+// ========================================
+// 7. VIEWPORT & KEYBOARD HEIGHT SYNC
 // ========================================
 
 function syncViewportHeight() {
@@ -298,7 +331,7 @@ if (window.visualViewport) {
 }
 
 // ========================================
-// 7. FULLSCREEN PHOTO VIEWER & DOWNLOAD
+// 8. FULLSCREEN PHOTO VIEWER & DOWNLOAD
 // ========================================
 
 function openPhotoViewer(photoSrc, title = "Photo", fileName = "green-photo.jpg") {
@@ -341,7 +374,7 @@ otherProfileAvatar.addEventListener("click", () => {
 });
 
 // ========================================
-// 8. PAGE NAVIGATION
+// 9. PAGE NAVIGATION
 // ========================================
 
 function showPage(page) {
@@ -387,6 +420,7 @@ async function showChatsList() {
   showAppContent(chatContent);
   chatThreadView.classList.add("hidden");
   chatListView.classList.remove("hidden");
+  activeChatPeer = null;
 
   if (unsubscribeMessages) {
     unsubscribeMessages();
@@ -412,7 +446,7 @@ function openConversationWithPeer(peerProfile) {
 }
 
 // ========================================
-// 9. WELCOME AND BACK
+// 10. WELCOME AND BACK
 // ========================================
 
 continueButton.addEventListener("click", () => {
@@ -428,7 +462,7 @@ backButton.addEventListener("click", () => {
 });
 
 // ========================================
-// 10. PASSWORD VISIBILITY
+// 11. PASSWORD VISIBILITY
 // ========================================
 
 togglePassword.addEventListener("click", () => {
@@ -439,7 +473,7 @@ togglePassword.addEventListener("click", () => {
 });
 
 // ========================================
-// 11. LOGIN ERROR
+// 12. LOGIN ERROR
 // ========================================
 
 function getLoginErrorMessage(error) {
@@ -476,7 +510,7 @@ function getLoginErrorMessage(error) {
 }
 
 // ========================================
-// 12. RESOLVE ACCOUNT BY USERNAME (BASE + REGISTERED USERS)
+// 13. RESOLVE ACCOUNT BY USERNAME (BASE + REGISTERED USERS)
 // ========================================
 
 async function resolveAccountByUsername(rawUsername) {
@@ -487,15 +521,6 @@ async function resolveAccountByUsername(rawUsername) {
 
   if (!normalized) return null;
 
-  if (accounts[normalized]) {
-    return {
-      username: normalized,
-      ...accounts[normalized],
-      status: "active",
-      role: normalized === "nati" ? "owner" : "user"
-    };
-  }
-
   try {
     const unameDoc = await getDoc(doc(db, "usernames", normalized));
     if (unameDoc.exists()) {
@@ -504,8 +529,8 @@ async function resolveAccountByUsername(rawUsername) {
         const userDoc = await getDoc(doc(db, "users", idx.uid));
         if (userDoc.exists()) {
           const u = userDoc.data();
-          if (u.status === "suspended") {
-            throw new Error("Account is suspended.");
+          if (u.status === "suspended" || u.status === "deleted") {
+            throw new Error(u.status === "deleted" ? "Account is deleted." : "Account is suspended.");
           }
           if (u.uid && u.email) {
             return {
@@ -531,9 +556,18 @@ async function resolveAccountByUsername(rawUsername) {
       }
     }
   } catch (err) {
-    if (err.message === "Account is suspended.") {
+    if (err.message === "Account is suspended." || err.message === "Account is deleted.") {
       throw err;
     }
+  }
+
+  if (accounts[normalized]) {
+    return {
+      username: normalized,
+      ...accounts[normalized],
+      status: "active",
+      role: normalized === "nati" ? "owner" : "user"
+    };
   }
 
   return null;
@@ -542,21 +576,13 @@ async function resolveAccountByUsername(rawUsername) {
 async function resolveAccountByUid(uid) {
   if (!uid) return null;
 
-  const baseEntry = Object.entries(accounts).find(([, acc]) => acc.uid === uid);
-  if (baseEntry) {
-    const [uname, acc] = baseEntry;
-    return {
-      username: uname,
-      ...acc,
-      role: uname === "nati" ? "owner" : "user",
-      status: "active"
-    };
-  }
-
   try {
     const userDoc = await getDoc(doc(db, "users", uid));
     if (userDoc.exists()) {
       const u = userDoc.data();
+      if (u.status === "deleted") {
+        return null;
+      }
       if (u.uid && u.email) {
         return {
           username: (u.username || uid).toLowerCase(),
@@ -572,6 +598,17 @@ async function resolveAccountByUid(uid) {
     // Ignore fallback error
   }
 
+  const baseEntry = Object.entries(accounts).find(([, acc]) => acc.uid === uid);
+  if (baseEntry) {
+    const [uname, acc] = baseEntry;
+    return {
+      username: uname,
+      ...acc,
+      role: uname === "nati" ? "owner" : "user",
+      status: "active"
+    };
+  }
+
   return null;
 }
 
@@ -583,7 +620,7 @@ function usernameFor(user) {
 }
 
 // ========================================
-// 13. LOGIN
+// 14. LOGIN
 // ========================================
 
 loginForm.addEventListener("submit", async (event) => {
@@ -636,6 +673,8 @@ loginForm.addEventListener("submit", async (event) => {
     console.error("GREEN LOGIN ERROR:", error);
     if (error.message === "Account is suspended.") {
       loginError.textContent = "This account has been suspended.";
+    } else if (error.message === "Account is deleted.") {
+      loginError.textContent = "This account has been deleted.";
     } else {
       loginError.textContent = getLoginErrorMessage(error);
     }
@@ -651,7 +690,7 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 // ========================================
-// 14. STARTED CHATS ONLY
+// 15. STARTED CHATS ONLY
 // ========================================
 
 function getStartedChatsStorageKey() {
@@ -678,6 +717,13 @@ function markChatStartedWithPeer(peerUid) {
     existing.push(peerUid);
     localStorage.setItem(key, JSON.stringify(existing));
   }
+}
+
+function removePeerFromStartedChats(peerUid) {
+  if (!activeUser || !peerUid) return;
+  const key = getStartedChatsStorageKey();
+  const filtered = getStartedPeerUids().filter((uid) => uid !== peerUid);
+  localStorage.setItem(key, JSON.stringify(filtered));
 }
 
 async function fetchAuthorizedProfiles() {
@@ -729,13 +775,17 @@ async function renderStartedChatsList() {
 
     const peers = [];
     for (const peerUid of startedUids) {
+      const fromManaged = managedUsersCache.find((u) => u.uid === peerUid);
+      if (fromManaged && fromManaged.status === "deleted") {
+        continue;
+      }
+
       const fromProfile = currentProfiles.find((p) => p.uid === peerUid);
-      if (fromProfile) {
+      if (fromProfile && (fromManaged || Object.values(accounts).some((a) => a.uid === peerUid))) {
         peers.push(fromProfile);
         continue;
       }
 
-      const fromManaged = managedUsersCache.find((u) => u.uid === peerUid);
       if (fromManaged) {
         peers.push({
           uid: fromManaged.uid,
@@ -829,7 +879,7 @@ threadHeaderProfile.addEventListener("click", () => {
 });
 
 function startChat() {
-  if (!activeUser) return;
+  if (!activeUser || !activeChatPeer) return;
 
   chatError.textContent = "";
 
@@ -840,10 +890,11 @@ function startChat() {
 
   messagesContainer.innerHTML = "";
 
+  const chatRoomId = getDirectChatId(activeUser.uid, activeChatPeer.uid);
   const messagesRef = collection(
     db,
     "chats",
-    "nati-samri",
+    chatRoomId,
     "messages"
   );
 
@@ -865,7 +916,7 @@ function startChat() {
         empty.innerHTML = `
           <div class="empty-icon">✦</div>
           <h3>Welcome to GREEN</h3>
-          <p>Your private conversation starts here.</p>
+          <p>Your private conversation with ${activeChatPeer.nickname || "this user"} starts here.</p>
         `;
 
         messagesContainer.appendChild(empty);
@@ -895,7 +946,7 @@ messageInput.addEventListener("focus", () => {
 });
 
 // ========================================
-// 15. DISPLAY MESSAGE
+// 16. DISPLAY MESSAGE
 // ========================================
 
 function displayMessage(message) {
@@ -911,9 +962,7 @@ function displayMessage(message) {
 
   senderElement.textContent = isMine
     ? "You"
-    : message.senderUid === accounts.nati.uid
-      ? "Nati"
-      : "Samri";
+    : getPeerDisplayName(message.senderUid);
 
   const textElement = document.createElement("div");
   textElement.className = "message-text";
@@ -940,13 +989,13 @@ function displayMessage(message) {
 }
 
 // ========================================
-// 16. SEND MESSAGE
+// 17. SEND MESSAGE
 // ========================================
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  if (!activeUser) return;
+  if (!activeUser || !activeChatPeer) return;
 
   const text = messageInput.value.trim();
 
@@ -956,8 +1005,9 @@ messageForm.addEventListener("submit", async (event) => {
   chatError.textContent = "";
 
   try {
+    const chatRoomId = getDirectChatId(activeUser.uid, activeChatPeer.uid);
     await addDoc(
-      collection(db, "chats", "nati-samri", "messages"),
+      collection(db, "chats", chatRoomId, "messages"),
       {
         senderUid: activeUser.uid,
         text: text,
@@ -978,7 +1028,7 @@ messageForm.addEventListener("submit", async (event) => {
 });
 
 // ========================================
-// 17. NAVIGATION BUTTONS
+// 18. NAVIGATION BUTTONS
 // ========================================
 
 navChat.addEventListener("click", async () => {
@@ -1011,7 +1061,7 @@ navSettings.addEventListener("click", () => {
 });
 
 // ========================================
-// 18. EXACT USERNAME SEARCH ONLY
+// 19. EXACT USERNAME SEARCH ONLY
 // ========================================
 
 async function loadManagedUsersIntoCache() {
@@ -1052,33 +1102,38 @@ userSearchInput.addEventListener("input", async () => {
     }
   }
 
+  const usersList = managedUsersCache.length > 0
+    ? managedUsersCache
+    : await loadManagedUsersIntoCache();
+
+  const managedMatch = usersList.find(
+    (u) =>
+      u.uid !== activeUser.uid &&
+      (u.username || "").toLowerCase() === normalizedUsername
+  );
+
+  if (managedMatch && managedMatch.status === "deleted") {
+    searchStatus.textContent = "No user matches that exact username.";
+    return;
+  }
+
   let matchedUser = currentProfiles.find(
     (profile) =>
       profile.uid !== activeUser.uid &&
-      (profile.username || "").toLowerCase() === normalizedUsername
+      (profile.username || "").toLowerCase() === normalizedUsername &&
+      (!managedMatch || managedMatch.status !== "deleted")
   );
 
-  if (!matchedUser) {
-    const usersList = managedUsersCache.length > 0
-      ? managedUsersCache
-      : await loadManagedUsersIntoCache();
-    const managedMatch = usersList.find(
-      (u) =>
-        u.uid !== activeUser.uid &&
-        (u.username || "").toLowerCase() === normalizedUsername &&
-        u.status !== "suspended"
-    );
-    if (managedMatch) {
-      matchedUser = {
-        uid: managedMatch.uid,
-        nickname: managedMatch.nickname || managedMatch.username,
-        username: (managedMatch.username || "").toLowerCase(),
-        bio: "",
-        photoURL: "",
-        photos: [],
-        avatarCrop: { ...DEFAULT_CROP }
-      };
-    }
+  if (!matchedUser && managedMatch) {
+    matchedUser = {
+      uid: managedMatch.uid,
+      nickname: managedMatch.nickname || managedMatch.username,
+      username: (managedMatch.username || "").toLowerCase(),
+      bio: "",
+      photoURL: "",
+      photos: [],
+      avatarCrop: { ...DEFAULT_CROP }
+    };
   }
 
   if (!matchedUser) {
@@ -1122,7 +1177,7 @@ userSearchInput.addEventListener("input", async () => {
 });
 
 // ========================================
-// 19. AVATAR, CROP POSITIONING & GALLERY
+// 20. AVATAR, CROP POSITIONING & GALLERY
 // ========================================
 
 function normalizeCrop(crop) {
@@ -1295,7 +1350,7 @@ function shrinkDataUrl(dataUrl, maxSize = 260, quality = 0.62) {
 }
 
 // ========================================
-// 20. LOAD MY PROFILE
+// 21. LOAD MY PROFILE
 // ========================================
 
 async function loadMyProfile() {
@@ -1355,7 +1410,7 @@ async function loadMyProfile() {
 }
 
 // ========================================
-// 21. CROP DRAG & ZOOM CONTROLS
+// 22. CROP DRAG & ZOOM CONTROLS
 // ========================================
 
 function updateCropPreviewUI() {
@@ -1409,7 +1464,7 @@ cropStage.addEventListener("pointerup", stopCropDrag);
 cropStage.addEventListener("pointercancel", stopCropDrag);
 
 // ========================================
-// 22. EDIT MY PROFILE & MULTI-PHOTO MANAGER
+// 23. EDIT MY PROFILE & MULTI-PHOTO MANAGER
 // ========================================
 
 function renderDraftPhotosEditor() {
@@ -1674,7 +1729,7 @@ editProfileForm.addEventListener("submit", async (event) => {
 });
 
 // ========================================
-// 23. SETTINGS, PRIVATE AREA & OWNER DASHBOARD
+// 24. SETTINGS, PRIVATE AREA & OWNER DASHBOARD
 // ========================================
 
 function openSettingsPage() {
@@ -2221,17 +2276,70 @@ registerManagedUserForm.addEventListener("submit", async (e) => {
   }
 });
 
+async function setManagedUserStatus(userRecord, nextStatus) {
+  if (!activeUser || !ownerDashboardUnlocked || !userRecord?.uid) return;
+  managedUserStatusText.textContent = `Updating @${userRecord.username} to ${nextStatus}...`;
+  try {
+    await updateDoc(doc(db, "users", userRecord.uid), {
+      status: nextStatus,
+      updatedAt: serverTimestamp()
+    });
+    managedUserStatusText.textContent =
+      `@${userRecord.username} is now ${nextStatus}.`;
+    await renderManagedUsersList();
+  } catch (err) {
+    managedUserStatusText.textContent = "Error: " + (err.code || err.message);
+  }
+}
+
+async function deleteManagedUserRecord(userRecord) {
+  if (!activeUser || !ownerDashboardUnlocked || !userRecord?.uid) return;
+  const uname = (userRecord.username || "").toLowerCase();
+  managedUserStatusText.textContent = `Deleting @${uname || userRecord.uid}...`;
+
+  try {
+    await setDoc(
+      doc(db, "users", userRecord.uid),
+      {
+        status: "deleted",
+        deletedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+
+    await deleteDoc(doc(db, "users", userRecord.uid));
+    if (uname) {
+      await deleteDoc(doc(db, "usernames", uname));
+    }
+    await deleteDoc(doc(db, "profiles", userRecord.uid));
+
+    removePeerFromStartedChats(userRecord.uid);
+    if (activeChatPeer && activeChatPeer.uid === userRecord.uid) {
+      await showChatsList();
+    }
+
+    managedUserStatusText.textContent =
+      `Deleted @${uname || userRecord.uid} from Firestore database. (Note: if you also want to remove the Auth login account itself, delete it in Firebase Console -> Authentication -> Users.)`;
+    await renderManagedUsersList();
+  } catch (err) {
+    managedUserStatusText.textContent = "Error: " + (err.code || err.message);
+  }
+}
+
 async function renderManagedUsersList() {
   const list = await loadManagedUsersIntoCache();
   managedUsersList.innerHTML = "";
 
-  if (!list || list.length === 0) {
+  const visibleList = (list || []).filter((u) => u.status !== "deleted");
+
+  if (!visibleList || visibleList.length === 0) {
     managedUsersList.innerHTML =
       '<p class="gallery-empty-note">No registered users yet.</p>';
     return;
   }
 
-  list.forEach((u) => {
+  visibleList.forEach((u) => {
+    const currentStatus = u.status || "active";
     const row = document.createElement("div");
     row.className = "note-item-card";
 
@@ -2244,7 +2352,7 @@ async function renderManagedUsersList() {
 
     const badge = document.createElement("span");
     badge.className = "settings-sub";
-    badge.textContent = `${u.role || "user"} • ${u.status || "active"}`;
+    badge.textContent = `${u.role || "user"} • ${currentStatus}`;
 
     top.appendChild(title);
     top.appendChild(badge);
@@ -2253,14 +2361,39 @@ async function renderManagedUsersList() {
     uidText.className = "settings-sub";
     uidText.textContent = `UID: ${u.uid} • ${u.email || ""}`;
 
+    const actions = document.createElement("div");
+    actions.className = "edit-photo-row-actions";
+    actions.style.marginTop = "6px";
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "mini-action-btn";
+    const nextStatus = currentStatus === "suspended" ? "active" : "suspended";
+    toggleBtn.textContent = currentStatus === "suspended" ? "Set Active" : "Set Suspended";
+    toggleBtn.addEventListener("click", async () => {
+      await setManagedUserStatus(u, nextStatus);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "danger-mini-button";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", async () => {
+      await deleteManagedUserRecord(u);
+    });
+
+    actions.appendChild(toggleBtn);
+    actions.appendChild(delBtn);
+
     row.appendChild(top);
     row.appendChild(uidText);
+    row.appendChild(actions);
     managedUsersList.appendChild(row);
   });
 }
 
 // ========================================
-// 24. OPEN OTHER USER PROFILE
+// 25. OPEN OTHER USER PROFILE
 // ========================================
 
 function openOtherProfile(profile, returnTarget = searchContent) {
@@ -2306,7 +2439,7 @@ backToSearchButton.addEventListener("click", async () => {
 });
 
 // ========================================
-// 25. MESSAGE USER
+// 26. MESSAGE USER
 // ========================================
 
 messageUserButton.addEventListener("click", () => {
@@ -2314,7 +2447,7 @@ messageUserButton.addEventListener("click", () => {
 
   const isKnownUser =
     Object.values(accounts).some((account) => account.uid === selectedProfile.uid) ||
-    managedUsersCache.some((u) => u.uid === selectedProfile.uid) ||
+    managedUsersCache.some((u) => u.uid === selectedProfile.uid && u.status !== "deleted") ||
     currentProfiles.some((p) => p.uid === selectedProfile.uid);
 
   if (!isKnownUser) {
@@ -2327,7 +2460,7 @@ messageUserButton.addEventListener("click", () => {
 });
 
 // ========================================
-// 26. LOGOUT
+// 27. LOGOUT
 // ========================================
 
 logoutButton.addEventListener("click", async () => {
@@ -2366,7 +2499,7 @@ logoutButton.addEventListener("click", async () => {
 });
 
 // ========================================
-// 27. AUTHENTICATION STATE
+// 28. AUTHENTICATION STATE
 // ========================================
 
 onAuthStateChanged(auth, async (user) => {
@@ -2407,7 +2540,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // ========================================
-// 28. INITIAL PAGE
+// 29. INITIAL PAGE
 // ========================================
 
 showPage(welcomePage);
